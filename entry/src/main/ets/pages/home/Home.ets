@@ -5,13 +5,48 @@ import { relationalStore, ValuesBucket } from '@kit.ArkData'
 import ListRecordItem from '../../component/ListRecordList'
 
 interface Chat extends ValuesBucket {
-  id: number | null // 新增时设置 id 为空值 null，用于自增 id
+  id: number
   u_id: number
   m_id: number
   name: string
   des: string
   time: number
   //url: Resource
+}
+
+class ChatDataSource implements IDataSource {
+  private chats: Chat[] = []
+  private listeners: Set<DataChangeListener> = new Set<DataChangeListener>()
+
+  totalCount(): number {
+    return this.chats.length
+  }
+
+  getData(index: number): Chat {
+    return this.chats[index]
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    this.listeners.add(listener)
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners.delete(listener)
+  }
+
+  setChats(chats: Chat[]): void {
+    this.chats = chats
+    this.listeners.forEach((listener: DataChangeListener) => listener.onDataReloaded())
+  }
+
+  removeById(id: number): void {
+    const index: number = this.chats.findIndex((chat: Chat) => chat.id === id)
+    if (index < 0) {
+      return
+    }
+    this.chats.splice(index, 1)
+    this.listeners.forEach((listener: DataChangeListener) => listener.onDataDelete(index))
+  }
 }
 
 @Preview
@@ -76,22 +111,12 @@ export default struct Home {
         time: resultSet.getLong(resultSet.getColumnIndex('time')),
       })
     }
-    list.forEach(element => {
-      this.chatList.push({
-        id: element.id,
-        u_id: element.u_id,
-        m_id: element.m_id,
-        name: element.name,
-        des: element.des,
-        time: element.time
-      })
-    });
+    this.chatList.setChats(list)
   }
 
-  @State chatList: Chat[] = [
-  ]
+  private chatList: ChatDataSource = new ChatDataSource()
 
-  @Builder DeleteButton(id: number, index: number) {
+  @Builder DeleteButton(id: number) {
     Button("删除",{ type: ButtonType.Normal})
       .width(80)
       .height(80)
@@ -107,12 +132,8 @@ export default struct Home {
         const store = await this.getStoreInstance()
         const predicates = new relationalStore.RdbPredicates(this.tableName)
         predicates.equalTo('id', id)
-        const affectedRows = await store.delete(predicates)
-        // if (affectedRows > 0) AlertDialog.show({ message: '删除成功' })
-        // 能删除 但是ui不能马上更新
-
-        this.chatList.splice(index, 1)
-
+        await store.delete(predicates)
+        this.chatList.removeById(id)
       })
   }
 
@@ -121,11 +142,11 @@ export default struct Home {
       WechatToolbar({ title: "豆包" })
 
       List() {
-        ForEach(this.chatList, (item: Chat, index: number) => {
+        LazyForEach(this.chatList, (item: Chat) => {
           ListItem() {
             ListRecordItem({ data: item })
           }
-          .swipeAction({ end: this.DeleteButton(item.id, index) })
+          .swipeAction({ end: this.DeleteButton(item.id) })
           .onClick(() => {
             //AlertDialog.show({ message: 'home userid: ' + this.u_id +',  name:'+ this.u_name})
 
@@ -139,8 +160,7 @@ export default struct Home {
               }
             })
           })
-
-        })
+        }, (item: Chat): string => item.id.toString())
         ListItem() {
           Divider().color('#0000').strokeWidth(0)
 
